@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitoring Suhu & Kelembapan Multi-Node</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MQTT.js CDN -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-6">
+
+    <!-- HEADER -->
+    <div class="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row justify-between items-center border-b border-slate-700 pb-5 gap-4">
+        <div>
+            <h1 class="text-3xl font-bold text-white tracking-wide">IoT Temperature Dashboard</h1>
+            <p class="text-slate-400 text-sm mt-1">Real-time Monitoring Multi-Device ESP8266</p>
+        </div>
+        <div class="flex items-center gap-3 bg-slate-800 px-4 py-2 rounded-lg border border-slate-700">
+            <span class="relative flex h-3 w-3">
+              <span id="status-ping" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+              <span id="status-dot" class="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
+            </span>
+            <span id="status-text" class="text-sm font-medium text-slate-300">Connecting Broker...</span>
+        </div>
+    </div>
+
+    <!-- DEVICE GRID (5 DEVICE) -->
+    <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="device-container">
+        <!-- Kartu device akan di-generate otomatis via JavaScript -->
+    </div>
+
+    <!-- JAVASCRIPT LOGIC -->
+    <script>
+        const TOTAL_DEVICES = 5;
+        const MQTT_BROKER = "wss://broker.hivemq.com:8884/mqtt"; // WebSocket Port (Secure)
+        const TOPIC_BASE = "monitoring/suhu/";
+
+        const deviceContainer = document.getElementById('device-container');
+
+        // 1. Generate 5 Device Cards Automatically
+        for (let i = 1; i <= TOTAL_DEVICES; i++) {
+            const deviceId = `DEVICE_${i}`;
+            const cardHTML = `
+                <div id="card-${deviceId}" class="bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-lg transition-all duration-300">
+                    <div class="flex justify-between items-center border-b border-slate-700/60 pb-3 mb-4">
+                        <div class="flex items-center gap-2">
+                            <span class="font-bold text-lg text-slate-200">Unit ${i}</span>
+                            <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-400">${deviceId}</span>
+                        </div>
+                        <span id="alarm-badge-${deviceId}" class="hidden text-xs font-bold px-2.5 py-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse">
+                            HIGH TEMP
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                        <!-- Temperature Card -->
+                        <div class="bg-slate-900/60 p-4 rounded-lg border border-slate-700/40">
+                            <p class="text-xs text-slate-400 mb-1">Temperature</p>
+                            <div class="flex items-baseline gap-1">
+                                <span id="temp-${deviceId}" class="text-3xl font-extrabold text-cyan-400">--</span>
+                                <span class="text-sm text-slate-400">°C</span>
+                            </div>
+                        </div>
+
+                        <!-- Humidity Card -->
+                        <div class="bg-slate-900/60 p-4 rounded-lg border border-slate-700/40">
+                            <p class="text-xs text-slate-400 mb-1">Humidity</p>
+                            <div class="flex items-baseline gap-1">
+                                <span id="hum-${deviceId}" class="text-3xl font-extrabold text-blue-400">--</span>
+                                <span class="text-sm text-slate-400">%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-4 pt-3 border-t border-slate-700/40 flex justify-between items-center text-xs text-slate-500">
+                        <span>Status: <strong id="state-${deviceId}" class="text-slate-400">Offline</strong></span>
+                        <span id="time-${deviceId}">Last update: --</span>
+                    </div>
+                </div>
+            `;
+            deviceContainer.innerHTML += cardHTML;
+        }
+
+        // 2. Connect to MQTT Broker via WebSocket
+        const client = mqtt.connect(MQTT_BROKER);
+
+        client.on('connect', () => {
+            document.getElementById('status-ping').className = "animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75";
+            document.getElementById('status-dot').className = "relative inline-flex rounded-full h-3 w-3 bg-emerald-500";
+            document.getElementById('status-text').innerText = "Broker Connected";
+
+            // Subscribe to all 5 devices
+            for (let i = 1; i <= TOTAL_DEVICES; i++) {
+                client.subscribe(`${TOPIC_BASE}DEVICE_${i}`);
+            }
+        });
+
+        client.on('offline', () => {
+            document.getElementById('status-ping').className = "hidden";
+            document.getElementById('status-dot').className = "relative inline-flex rounded-full h-3 w-3 bg-red-500";
+            document.getElementById('status-text').innerText = "Disconnected";
+        });
+
+        // 3. Receive Payload Data
+        client.on('message', (topic, message) => {
+            try {
+                const deviceId = topic.split('/').pop(); // Mengambil nama ID device (DEVICE_1, dst.)
+                const data = JSON.parse(message.toString());
+
+                const tempEl = document.getElementById(`temp-${deviceId}`);
+                const humEl = document.getElementById(`hum-${deviceId}`);
+                const cardEl = document.getElementById(`card-${deviceId}`);
+                const badgeEl = document.getElementById(`alarm-badge-${deviceId}`);
+                const stateEl = document.getElementById(`state-${deviceId}`);
+                const timeEl = document.getElementById(`time-${deviceId}`);
+
+                if (tempEl && humEl) {
+                    tempEl.innerText = Number(data.suhu).toFixed(1);
+                    humEl.innerText = Number(data.kelembapan).toFixed(1);
+                    
+                    const now = new Date();
+                    timeEl.innerText = `Updated: ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+                    stateEl.innerText = "Online";
+                    stateEl.className = "text-emerald-400 font-semibold";
+
+                    // Alarm Warning logic jika Suhu melebihi 30.0 °C
+                    if (data.suhu > 30.0) {
+                        cardEl.className = "bg-slate-800 border-2 border-red-500/80 rounded-xl p-5 shadow-lg shadow-red-950/50 transition-all duration-300";
+                        badgeEl.classList.remove('hidden');
+                        tempEl.className = "text-3xl font-extrabold text-red-400";
+                    } else {
+                        cardEl.className = "bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-lg transition-all duration-300";
+                        badgeEl.classList.add('hidden');
+                        tempEl.className = "text-3xl font-extrabold text-cyan-400";
+                    }
+                }
+            } catch (e) {
+                console.error("Format payload JSON tidak sesuai:", e);
+            }
+        });
+    </script>
+</body>
+</html>
