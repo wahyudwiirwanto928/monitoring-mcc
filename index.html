@@ -3,19 +3,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Monitoring Suhu & Kelembapan Multi-Node</title>
+    <title>Monitoring Suhu MCC - PT. Sentral Grain Terminal</title>
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- MQTT.js CDN -->
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen p-6">
 
     <!-- HEADER -->
     <div class="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row justify-between items-center border-b border-slate-700 pb-5 gap-4">
         <div>
-            <h1 class="text-3xl font-bold text-white tracking-wide">IoT Temperature Dashboard</h1>
-            <p class="text-slate-400 text-sm mt-1">Real-time Monitoring Multi-Device ESP8266</p>
+            <h1 class="text-3xl font-bold text-white tracking-wide">Monitoring Suhu Dan Kelembaban MCC</h1>
+            <p class="text-slate-400 text-sm mt-1">PT. Sentral Grain Terminal — Multi-Node ESP8266 System</p>
         </div>
         <div class="flex items-center gap-3 bg-slate-800 px-4 py-2 rounded-lg border border-slate-700">
             <span class="relative flex h-3 w-3">
@@ -28,53 +30,69 @@
 
     <!-- DEVICE GRID (5 DEVICE) -->
     <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="device-container">
-        <!-- Kartu device akan di-generate otomatis via JavaScript -->
+        <!-- Dynamic Cards + Charts -->
     </div>
 
     <!-- JAVASCRIPT LOGIC -->
     <script>
         const TOTAL_DEVICES = 5;
-        const MQTT_BROKER = "wss://broker.hivemq.com:8884/mqtt"; // WebSocket Port (Secure)
-        const TOPIC_BASE = "monitoring/suhu/";
+        const MQTT_BROKER = "wss://broker.hivemq.com:8884/mqtt";
+        const TOPIC_BASE = "sgt/mcc/suhu/"; 
 
         const deviceContainer = document.getElementById('device-container');
+        const deviceTimers = {};
+        const charts = {}; 
+        const lastHourlyRecord = {}; // Menyimpan jam terakhir data dimasukkan ke grafik
 
         // 1. Generate 5 Device Cards Automatically
         for (let i = 1; i <= TOTAL_DEVICES; i++) {
             const deviceId = `DEVICE_${i}`;
             const cardHTML = `
-                <div id="card-${deviceId}" class="bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-lg transition-all duration-300">
-                    <div class="flex justify-between items-center border-b border-slate-700/60 pb-3 mb-4">
-                        <div class="flex items-center gap-2">
-                            <span class="font-bold text-lg text-slate-200">Unit ${i}</span>
-                            <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-400">${deviceId}</span>
+                <div id="card-${deviceId}" class="bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-lg transition-all duration-300 flex flex-col justify-between">
+                    <div>
+                        <div class="flex justify-between items-center border-b border-slate-700/60 pb-3 mb-4">
+                            <div class="flex items-center gap-2">
+                                <span class="font-bold text-lg text-slate-200">Panel MCC ${i}</span>
+                                <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-400">${deviceId}</span>
+                            </div>
+                            <span id="alarm-badge-${deviceId}" class="hidden text-xs font-bold px-2.5 py-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse">
+                                HIGH TEMP
+                            </span>
                         </div>
-                        <span id="alarm-badge-${deviceId}" class="hidden text-xs font-bold px-2.5 py-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse">
-                            HIGH TEMP
-                        </span>
-                    </div>
 
-                    <div class="grid grid-cols-2 gap-4">
-                        <!-- Temperature Card -->
-                        <div class="bg-slate-900/60 p-4 rounded-lg border border-slate-700/40">
-                            <p class="text-xs text-slate-400 mb-1">Temperature</p>
-                            <div class="flex items-baseline gap-1">
-                                <span id="temp-${deviceId}" class="text-3xl font-extrabold text-cyan-400">--</span>
-                                <span class="text-sm text-slate-400">°C</span>
+                        <!-- Data Real-time Cards -->
+                        <div class="grid grid-cols-2 gap-3 mb-4">
+                            <div class="bg-slate-900/60 p-3 rounded-lg border border-slate-700/40">
+                                <p class="text-xs text-slate-400 mb-1">Temperature</p>
+                                <div class="flex items-baseline gap-1">
+                                    <span id="temp-${deviceId}" class="text-2xl font-extrabold text-cyan-400">--</span>
+                                    <span class="text-xs text-slate-400">°C</span>
+                                </div>
+                            </div>
+
+                            <div class="bg-slate-900/60 p-3 rounded-lg border border-slate-700/40">
+                                <p class="text-xs text-slate-400 mb-1">Humidity</p>
+                                <div class="flex items-baseline gap-1">
+                                    <span id="hum-${deviceId}" class="text-2xl font-extrabold text-blue-400">--</span>
+                                    <span class="text-xs text-slate-400">%</span>
+                                </div>
                             </div>
                         </div>
 
-                        <!-- Humidity Card -->
-                        <div class="bg-slate-900/60 p-4 rounded-lg border border-slate-700/40">
-                            <p class="text-xs text-slate-400 mb-1">Humidity</p>
-                            <div class="flex items-baseline gap-1">
-                                <span id="hum-${deviceId}" class="text-3xl font-extrabold text-blue-400">--</span>
-                                <span class="text-sm text-slate-400">%</span>
+                        <!-- Area Grafik Tren Suhu (24 Jam Terakhir - Data Per Jam) -->
+                        <div class="bg-slate-900/40 p-3 rounded-lg border border-slate-700/30 mb-3">
+                            <div class="flex justify-between items-center mb-2">
+                                <span class="text-[11px] font-medium text-slate-400">Tren Suhu (24 Jam Terakhir)</span>
+                                <span class="text-[10px] text-slate-500 font-mono">Data Per Jam</span>
+                            </div>
+                            <div class="h-36 w-full">
+                                <canvas id="chart-${deviceId}"></canvas>
                             </div>
                         </div>
                     </div>
 
-                    <div class="mt-4 pt-3 border-t border-slate-700/40 flex justify-between items-center text-xs text-slate-500">
+                    <!-- Footer Status -->
+                    <div class="pt-3 border-t border-slate-700/40 flex justify-between items-center text-xs text-slate-500">
                         <span>Status: <strong id="state-${deviceId}" class="text-slate-400">Offline</strong></span>
                         <span id="time-${deviceId}">Last update: --</span>
                     </div>
@@ -83,7 +101,61 @@
             deviceContainer.innerHTML += cardHTML;
         }
 
-        // 2. Connect to MQTT Broker via WebSocket
+        // 2. Fungsi Load / Save Data Grafik 24 Jam ke LocalStorage
+        function loadSavedChartData(deviceId) {
+            const saved = localStorage.getItem(`chart_data_${deviceId}`);
+            return saved ? JSON.parse(saved) : { labels: [], data: [] };
+        }
+
+        function saveChartData(deviceId, labels, data) {
+            localStorage.setItem(`chart_data_${deviceId}`, JSON.stringify({ labels, data }));
+        }
+
+        // 3. Inisialisasi Chart.js untuk Setiap Device
+        function initCharts() {
+            for (let i = 1; i <= TOTAL_DEVICES; i++) {
+                const deviceId = `DEVICE_${i}`;
+                const ctx = document.getElementById(`chart-${deviceId}`).getContext('2d');
+                const savedData = loadSavedChartData(deviceId);
+
+                charts[deviceId] = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: savedData.labels, // Label jam (misal 08:00, 09:00, dst.)
+                        datasets: [{
+                            label: 'Suhu (°C)',
+                            data: savedData.data,
+                            borderColor: '#22d3ee',
+                            backgroundColor: 'rgba(34, 211, 238, 0.1)',
+                            borderWidth: 2,
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 3,
+                            pointHoverRadius: 5
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: {
+                                ticks: { color: '#64748b', font: { size: 8 }, maxRotation: 0 },
+                                grid: { display: false }
+                            },
+                            y: {
+                                ticks: { color: '#64748b', font: { size: 9 } },
+                                grid: { color: 'rgba(51, 65, 85, 0.3)' }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        initCharts();
+
+        // 4. Connect MQTT Broker via WebSocket
         const client = mqtt.connect(MQTT_BROKER);
 
         client.on('connect', () => {
@@ -91,7 +163,6 @@
             document.getElementById('status-dot').className = "relative inline-flex rounded-full h-3 w-3 bg-emerald-500";
             document.getElementById('status-text').innerText = "Broker Connected";
 
-            // Subscribe to all 5 devices
             for (let i = 1; i <= TOTAL_DEVICES; i++) {
                 client.subscribe(`${TOPIC_BASE}DEVICE_${i}`);
             }
@@ -103,10 +174,10 @@
             document.getElementById('status-text').innerText = "Disconnected";
         });
 
-        // 3. Receive Payload Data
+        // 5. Update UI Real-time & Pencatatan Grafik 24 Jam (Per Jam)
         client.on('message', (topic, message) => {
             try {
-                const deviceId = topic.split('/').pop(); // Mengambil nama ID device (DEVICE_1, dst.)
+                const deviceId = topic.split('/').pop();
                 const data = JSON.parse(message.toString());
 
                 const tempEl = document.getElementById(`temp-${deviceId}`);
@@ -117,23 +188,78 @@
                 const timeEl = document.getElementById(`time-${deviceId}`);
 
                 if (tempEl && humEl) {
-                    tempEl.innerText = Number(data.suhu).toFixed(1);
-                    humEl.innerText = Number(data.kelembapan).toFixed(1);
+                    const suhuVal = Number(data.suhu).toFixed(1);
+                    const humVal = Number(data.kelembapan).toFixed(1);
+
+                    // Update Angka Real-Time Setiap Kali Data Masuk
+                    tempEl.innerText = suhuVal;
+                    humEl.innerText = humVal;
                     
                     const now = new Date();
-                    timeEl.innerText = `Updated: ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+                    const currentHourStr = `${now.getHours().toString().padStart(2, '0')}:00`;
+                    const timeString = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+                    timeEl.innerText = timeString;
+                    
                     stateEl.innerText = "Online";
                     stateEl.className = "text-emerald-400 font-semibold";
 
-                    // Alarm Warning logic jika Suhu melebihi 30.0 °C
+                    // LOGIKA TREN GRAFIK 24 JAM (RECORD DUA KONDISI: PERGANTIAN JAM ATAU GRAFIK MASIH KOSONG)
+                    const chart = charts[deviceId];
+                    if (chart) {
+                        const isNewHour = lastHourlyRecord[deviceId] !== currentHourStr;
+                        const isChartEmpty = chart.data.labels.length === 0;
+
+                        if (isNewHour || isChartEmpty) {
+                            lastHourlyRecord[deviceId] = currentHourStr;
+
+                            // Jika jam yang sama sudah ada di titik terakhir, update nilainya saja
+                            const lastLabelIndex = chart.data.labels.length - 1;
+                            if (lastLabelIndex >= 0 && chart.data.labels[lastLabelIndex] === currentHourStr) {
+                                chart.data.datasets[0].data[lastLabelIndex] = suhuVal;
+                            } else {
+                                // Tambahkan titik data jam baru
+                                chart.data.labels.push(currentHourStr);
+                                chart.data.datasets[0].data.push(suhuVal);
+                            }
+
+                            // Batasi Maksimal 24 Titik Data (24 Jam)
+                            if (chart.data.labels.length > 24) {
+                                chart.data.labels.shift();
+                                chart.data.datasets[0].data.shift();
+                            }
+
+                            // Simpan ke LocalStorage agar tidak hilang saat di-refresh
+                            saveChartData(deviceId, chart.data.labels, chart.data.datasets[0].data);
+
+                            // Warna Grafik Merah Jika Overheat (> 30°C)
+                            if (data.suhu > 30.0) {
+                                chart.data.datasets[0].borderColor = '#f87171';
+                                chart.data.datasets[0].backgroundColor = 'rgba(248, 113, 113, 0.15)';
+                            } else {
+                                chart.data.datasets[0].borderColor = '#22d3ee';
+                                chart.data.datasets[0].backgroundColor = 'rgba(34, 211, 238, 0.1)';
+                            }
+
+                            chart.update();
+                        }
+                    }
+
+                    // Auto Offline Timer (15 detik)
+                    if (deviceTimers[deviceId]) clearTimeout(deviceTimers[deviceId]);
+                    deviceTimers[deviceId] = setTimeout(() => {
+                        stateEl.innerText = "Offline";
+                        stateEl.className = "text-rose-400 font-semibold";
+                    }, 15000);
+
+                    // Alarm High Temp Warning (> 30°C)
                     if (data.suhu > 30.0) {
-                        cardEl.className = "bg-slate-800 border-2 border-red-500/80 rounded-xl p-5 shadow-lg shadow-red-950/50 transition-all duration-300";
+                        cardEl.className = "bg-slate-800 border-2 border-red-500/80 rounded-xl p-5 shadow-lg shadow-red-950/50 transition-all duration-300 flex flex-col justify-between";
                         badgeEl.classList.remove('hidden');
-                        tempEl.className = "text-3xl font-extrabold text-red-400";
+                        tempEl.className = "text-2xl font-extrabold text-red-400";
                     } else {
-                        cardEl.className = "bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-lg transition-all duration-300";
+                        cardEl.className = "bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-lg transition-all duration-300 flex flex-col justify-between";
                         badgeEl.classList.add('hidden');
-                        tempEl.className = "text-3xl font-extrabold text-cyan-400";
+                        tempEl.className = "text-2xl font-extrabold text-cyan-400";
                     }
                 }
             } catch (e) {
